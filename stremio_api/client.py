@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 
@@ -20,7 +20,7 @@ from .models import Addon, LibraryItem, Meta, Notification, Stream, User
 
 _LOGGER = logging.getLogger(__name__)
 
-_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Stremio error codes that mean "your session is gone, log in again".
 _AUTH_ERROR_CODES = {1, 2, 3, 4}
@@ -48,8 +48,8 @@ class StremioAPIClient:
 
     def __init__(
         self,
-        auth_key: Optional[str] = None,
-        client: Optional[httpx.AsyncClient] = None,
+        auth_key: str | None = None,
+        client: httpx.AsyncClient | None = None,
         timeout: float = 15.0,
     ) -> None:
         """Initialise the client, optionally reusing an existing HTTP client."""
@@ -69,7 +69,7 @@ class StremioAPIClient:
         return self._client
 
     @staticmethod
-    def _redact(payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _redact(payload: dict[str, Any]) -> dict[str, Any]:
         safe = dict(payload)
         if "password" in safe:
             safe["password"] = "***"
@@ -77,7 +77,7 @@ class StremioAPIClient:
             safe["authKey"] = f"{str(safe['authKey'])[:5]}..."
         return safe
 
-    async def _post(self, method: str, payload: Dict[str, Any]) -> Any:
+    async def _post(self, method: str, payload: dict[str, Any]) -> Any:
         """POST to an API method and return its ``result``.
 
         Raises:
@@ -160,10 +160,10 @@ class StremioAPIClient:
     # -- library ----------------------------------------------------------
 
     async def get_library(
-        self, all_items: bool = True, ids: Optional[List[str]] = None
-    ) -> List[LibraryItem]:
+        self, all_items: bool = True, ids: list[str] | None = None
+    ) -> list[LibraryItem]:
         """Fetch library items, all of them or just the given ids."""
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "authKey": self._require_auth(),
             "collection": "libraryItem",
             "all": all_items,
@@ -186,7 +186,7 @@ class StremioAPIClient:
                 )
         return items
 
-    async def get_library_meta(self) -> List[Tuple[str, int]]:
+    async def get_library_meta(self) -> list[tuple[str, int]]:
         """Fetch ``(id, modified_at_ms)`` pairs for every library item.
 
         Far cheaper than :meth:`get_library` and enough to tell whether
@@ -208,7 +208,7 @@ class StremioAPIClient:
         pairs = await self.get_library_meta()
         return str(hash(tuple(sorted(pairs))))
 
-    async def get_continue_watching(self, limit: int = 20) -> List[LibraryItem]:
+    async def get_continue_watching(self, limit: int = 20) -> list[LibraryItem]:
         """Items Stremio would show under Continue Watching, newest first.
 
         Uses the same predicate as stremio-core: an item qualifies when it has
@@ -222,10 +222,10 @@ class StremioAPIClient:
         )
         return watching[:limit]
 
-    async def get_watch_stats(self) -> Dict[str, Any]:
+    async def get_watch_stats(self) -> dict[str, Any]:
         """Aggregate watch statistics across the whole library."""
         library = await self.get_library(all_items=True)
-        by_type: Dict[str, int] = {}
+        by_type: dict[str, int] = {}
         for item in library:
             by_type[item.type] = by_type.get(item.type, 0) + 1
         total_ms = sum(item.state.overall_time_watched for item in library)
@@ -243,7 +243,7 @@ class StremioAPIClient:
 
     # -- addons -----------------------------------------------------------
 
-    async def get_addons(self) -> List[Addon]:
+    async def get_addons(self) -> list[Addon]:
         """Fetch the user's installed addon collection."""
         result = await self._post(
             "addonCollectionGet",
@@ -263,7 +263,7 @@ class StremioAPIClient:
 
     # -- notifications ----------------------------------------------------
 
-    async def get_notifications(self, since: Optional[str] = None) -> List[Notification]:
+    async def get_notifications(self, since: str | None = None) -> list[Notification]:
         """Fetch new-episode notifications.
 
         ``since`` must be an ISO-8601 timestamp; Stremio rejects anything else,
@@ -285,7 +285,7 @@ class StremioAPIClient:
 
     # -- metadata (Cinemeta, unauthenticated) -----------------------------
 
-    async def get_meta(self, content_type: str, content_id: str) -> Optional[Meta]:
+    async def get_meta(self, content_type: str, content_id: str) -> Meta | None:
         """Fetch rich metadata from Cinemeta.
 
         Returns ``None`` when Cinemeta has nothing for the id. Connection
@@ -321,8 +321,8 @@ class StremioAPIClient:
             ) from err
 
     async def get_metas(
-        self, items: List[Tuple[str, str]], concurrency: int = 5
-    ) -> Dict[str, Optional[Meta]]:
+        self, items: list[tuple[str, str]], concurrency: int = 5
+    ) -> dict[str, Meta | None]:
         """Fetch metadata for several ``(type, id)`` pairs concurrently."""
         semaphore = asyncio.Semaphore(concurrency)
 
@@ -339,7 +339,7 @@ class StremioAPIClient:
 
     async def get_catalog(
         self, content_type: str, catalog_id: str, extra: str = ""
-    ) -> List[Meta]:
+    ) -> list[Meta]:
         """Fetch a Cinemeta catalog (``top``, ``year``, ``imdbRating``, ...)."""
         path = f"/catalog/{content_type}/{catalog_id}"
         if extra:
@@ -364,15 +364,15 @@ class StremioAPIClient:
     # -- streams ----------------------------------------------------------
 
     async def get_streams(
-        self, content_type: str, content_id: str, addons: Optional[List[Addon]] = None
-    ) -> List[Stream]:
+        self, content_type: str, content_id: str, addons: list[Addon] | None = None
+    ) -> list[Stream]:
         """Query every stream-capable addon for a title, concurrently."""
         if addons is None:
             addons = await self.get_addons()
 
         targets = [a for a in addons if a.manifest.supports("stream", content_type)]
 
-        async def fetch(addon: Addon) -> List[Stream]:
+        async def fetch(addon: Addon) -> list[Stream]:
             url = f"{addon.base_url}/stream/{content_type}/{content_id}.json"
             try:
                 response = await self._http().get(url, timeout=10.0)
@@ -432,7 +432,7 @@ class StremioAPIClient:
             await self._client.aclose()
             self._client = None
 
-    async def __aenter__(self) -> "StremioAPIClient":
+    async def __aenter__(self) -> StremioAPIClient:
         """Enter the async context manager."""
         return self
 
